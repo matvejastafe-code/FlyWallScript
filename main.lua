@@ -1,110 +1,168 @@
-local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
+llocal player = game.Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
 
-local player = Players.LocalPlayer
+-- Ждём персонаж
 local character = player.Character or player.CharacterAdded:Wait()
-local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+local humanoid = character:WaitForChild("Humanoid")
+local rootPart = character:WaitForChild("HumanoidRootPart")
 
--- Интерфейс
-local screenGui = Instance.new("ScreenGui", player:WaitForChild("PlayerGui"))
-screenGui.Name = "FlyWallGui"
+local flying = false
+local noclip = false
+local flySpeed = 50
 
-local frame = Instance.new("Frame", screenGui)
-frame.Size = UDim2.new(0, 200, 0, 150)
+-- Удаляем старый GUI если есть
+local oldGui = playerGui:FindFirstChild("FlyNoclipGui")
+if oldGui then oldGui:Destroy() end
+
+-- Создаём GUI
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "FlyNoclipGui"
+screenGui.Parent = playerGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 220, 0, 150)
 frame.Position = UDim2.new(0, 10, 0, 10)
-frame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+frame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+frame.BorderSizePixel = 0
+frame.Parent = screenGui
 
-local function createButton(name, text, posY)
-	local btn = Instance.new("TextButton", frame)
-	btn.Name = name
-	btn.Size = UDim2.new(1, -20, 0, 40)
-	btn.Position = UDim2.new(0, 10, 0, posY)
-	btn.Text = text
-	btn.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	btn.Font = Enum.Font.SourceSansBold
-	btn.TextSize = 18
-	return btn
+local function createButton(text, posY)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -20, 0, 40)
+    btn.Position = UDim2.new(0, 10, 0, posY)
+    btn.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
+    btn.TextColor3 = Color3.new(1, 1, 1)
+    btn.Font = Enum.Font.SourceSansBold
+    btn.TextSize = 18
+    btn.Text = text
+    btn.Parent = frame
+    return btn
 end
 
-local wallBtn = createButton("WallBtn", "Сквозь стены: ВЫКЛ", 0)
-local flyBtn = createButton("FlyBtn", "Полет: ВЫКЛ", 0.35)
-local hideBtn = createButton("HideBtn", "Скрыть интерфейс", 0.7)
+local noclipBtn = createButton("Сквозь стены: ВЫКЛ", 5)
+local flyBtn = createButton("Летать: ВЫКЛ", 50)
+local hideBtn = createButton("Скрыть интерфейс", 95)
 
--- Сквозь стены
-local canGoThroughWalls = false
-wallBtn.MouseButton1Click:Connect(function()
-	canGoThroughWalls = not canGoThroughWalls
-	wallBtn.Text = "Сквозь стены: " .. (canGoThroughWalls and "ВКЛ" or "ВЫКЛ")
+-- Noclip функция
+local function setNoclip(state)
+    noclip = state
+    if noclip then
+        for _, part in pairs(character:GetChildren()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = false
+            end
+        end
+    else
+        for _, part in pairs(character:GetChildren()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = true
+            end
+        end
+    end
+end
 
-	for _, part in ipairs(character:GetDescendants()) do
-		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-			part.CanCollide = not canGoThroughWalls
-		end
-	end
-end)
+-- Полёт
+local bodyVelocity
+local bodyGyro
 
--- Полет
-local flying = false
-local flySpeed = 50
-local velocity = Instance.new("BodyVelocity")
-velocity.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-velocity.P = 1250
+local function startFly()
+    flying = true
+    bodyVelocity = Instance.new("BodyVelocity", rootPart)
+    bodyVelocity.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+    bodyVelocity.Velocity = Vector3.new(0, 0, 0)
 
-flyBtn.MouseButton1Click:Connect(function()
-	flying = not flying
-	flyBtn.Text = "Полет: " .. (flying and "ВКЛ" or "ВЫКЛ")
+    bodyGyro = Instance.new("BodyGyro", rootPart)
+    bodyGyro.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+    bodyGyro.CFrame = rootPart.CFrame
+end
 
-	if flying then
-		velocity.Parent = humanoidRootPart
-	else
-		velocity.Parent = nil
-	end
-end)
+local function stopFly()
+    flying = false
+    if bodyVelocity then bodyVelocity:Destroy() end
+    if bodyGyro then bodyGyro:Destroy() end
+end
 
--- Движение в полете
-local direction = Vector3.zero
+-- Управление полётом
+local UserInputService = game:GetService("UserInputService")
+local flyDirection = Vector3.new(0, 0, 0)
 
 UserInputService.InputBegan:Connect(function(input)
-	if not flying then return end
-	if input.UserInputType == Enum.UserInputType.Keyboard then
-		if input.KeyCode == Enum.KeyCode.W then direction += Vector3.new(0, 0, -1) end
-		if input.KeyCode == Enum.KeyCode.S then direction += Vector3.new(0, 0, 1) end
-		if input.KeyCode == Enum.KeyCode.A then direction += Vector3.new(-1, 0, 0) end
-		if input.KeyCode == Enum.KeyCode.D then direction += Vector3.new(1, 0, 0) end
-		if input.KeyCode == Enum.KeyCode.Space then direction += Vector3.new(0, 1, 0) end
-		if input.KeyCode == Enum.KeyCode.LeftControl then direction += Vector3.new(0, -1, 0) end
-	end
+    if not flying then return end
+    if input.UserInputType == Enum.UserInputType.Keyboard then
+        if input.KeyCode == Enum.KeyCode.W then
+            flyDirection = flyDirection + workspace.CurrentCamera.CFrame.LookVector
+        elseif input.KeyCode == Enum.KeyCode.S then
+            flyDirection = flyDirection - workspace.CurrentCamera.CFrame.LookVector
+        elseif input.KeyCode == Enum.KeyCode.A then
+            flyDirection = flyDirection - workspace.CurrentCamera.CFrame.RightVector
+        elseif input.KeyCode == Enum.KeyCode.D then
+            flyDirection = flyDirection + workspace.CurrentCamera.CFrame.RightVector
+        elseif input.KeyCode == Enum.KeyCode.Space then
+            flyDirection = flyDirection + Vector3.new(0, 1, 0)
+        elseif input.KeyCode == Enum.KeyCode.LeftControl then
+            flyDirection = flyDirection - Vector3.new(0, 1, 0)
+        end
+    end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
-	if not flying then return end
-	if input.UserInputType == Enum.UserInputType.Keyboard then
-		if input.KeyCode == Enum.KeyCode.W then direction -= Vector3.new(0, 0, -1) end
-		if input.KeyCode == Enum.KeyCode.S then direction -= Vector3.new(0, 0, 1) end
-		if input.KeyCode == Enum.KeyCode.A then direction -= Vector3.new(-1, 0, 0) end
-		if input.KeyCode == Enum.KeyCode.D then direction -= Vector3.new(1, 0, 0) end
-		if input.KeyCode == Enum.KeyCode.Space then direction -= Vector3.new(0, 1, 0) end
-		if input.KeyCode == Enum.KeyCode.LeftControl then direction -= Vector3.new(0, -1, 0) end
-	end
+    if not flying then return end
+    if input.UserInputType == Enum.UserInputType.Keyboard then
+        if input.KeyCode == Enum.KeyCode.W then
+            flyDirection = flyDirection - workspace.CurrentCamera.CFrame.LookVector
+        elseif input.KeyCode == Enum.KeyCode.S then
+            flyDirection = flyDirection + workspace.CurrentCamera.CFrame.LookVector
+        elseif input.KeyCode == Enum.KeyCode.A then
+            flyDirection = flyDirection + workspace.CurrentCamera.CFrame.RightVector
+        elseif input.KeyCode == Enum.KeyCode.D then
+            flyDirection = flyDirection - workspace.CurrentCamera.CFrame.RightVector
+        elseif input.KeyCode == Enum.KeyCode.Space then
+            flyDirection = flyDirection - Vector3.new(0, 1, 0)
+        elseif input.KeyCode == Enum.KeyCode.LeftControl then
+            flyDirection = flyDirection + Vector3.new(0, 1, 0)
+        end
+    end
 end)
 
-RunService.RenderStepped:Connect(function()
-	if flying then
-		local cam = workspace.CurrentCamera
-		local moveDirection = cam.CFrame:VectorToWorldSpace(direction).Unit
-		if direction.Magnitude > 0 then
-			velocity.Velocity = moveDirection * flySpeed
-		else
-			velocity.Velocity = Vector3.zero
-		end
-	end
+game:GetService("RunService").Heartbeat:Connect(function()
+    if flying and bodyVelocity then
+        if flyDirection.Magnitude > 0 then
+            bodyVelocity.Velocity = flyDirection.Unit * flySpeed
+        else
+            bodyVelocity.Velocity = Vector3.new(0, 0, 0)
+        end
+        bodyGyro.CFrame = workspace.CurrentCamera.CFrame
+    end
 end)
 
--- Скрыть интерфейс
-local visible = true
+-- Кнопки
+noclipBtn.MouseButton1Click:Connect(function()
+    if noclip then
+        noclipBtn.Text = "Сквозь стены: ВЫКЛ"
+        setNoclip(false)
+    else
+        noclipBtn.Text = "Сквозь стены: ВКЛ"
+        setNoclip(true)
+    end
+end)
+
+flyBtn.MouseButton1Click:Connect(function()
+    if flying then
+        flyBtn.Text = "Летать: ВЫКЛ"
+        stopFly()
+    else
+        flyBtn.Text = "Летать: ВКЛ"
+        startFly()
+    end
+end)
+
 hideBtn.MouseButton1Click:Connect(function()
-	visible = not visible
-	frame.Visible = visible
+    frame.Visible = not frame.Visible
+    if frame.Visible then
+        hideBtn.Text = "Скрыть интерфейс"
+    else
+        hideBtn.Text = "Показать интерфейс"
+    end
 end)
+
+print("FlyNoclip GUI загружен и готов к работе!")
